@@ -1,0 +1,159 @@
+:root {
+  --bg: #0b0d12;
+  --panel: #151821;
+  --panel-2: #1c2030;
+  --accent: #ff4d6d;
+  --accent-2: #7c5cff;
+  --text: #e8ecf4;
+  --muted: #8b93a7;
+  --border: #262b3d;
+  --radius: 12px;
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; height: 100%; }
+body {
+  font-family: "Segoe UI", "Inter", system-ui, -apple-system, sans-serif;
+  background: radial-gradient(1200px 600px at 20% -10%, #1a1f33 0%, var(--bg) 60%);
+  color: var(--text);
+  min-height: 100vh;
+}
+
+.app { display: flex; flex-direction: column; min-height: 100vh; }
+
+.topbar {
+  display: flex; justify-content: space-between; align-items: center;
+  padding: 14px 22px; border-bottom: 1px solid var(--border);
+  background: rgba(11,13,18,0.7); backdrop-filter: blur(8px);
+  position: sticky; top: 0; z-index: 10;
+}
+.brand { display: flex; align-items: baseline; gap: 10px; }
+.logo { font-size: 22px; color: var(--accent); }
+.title { font-size: 20px; font-weight: 700; }
+.subtitle { color: var(--muted); font-size: 13px; }
+.room-info { display: flex; align-items: center; gap: 10px; }
+.room-info span { color: var(--muted); font-size: 13px; }
+
+.layout {
+  display: grid; grid-template-columns: 1fr 360px; gap: 18px;
+  padding: 18px; flex: 1;
+}
+@media (max-width: 900px) {
+  .layout { grid-template-columns: 1fr; }
+}
+
+.player-section { display: flex; flex-direction: column; gap: 12px; }
+
+.video-wrap {
+  position: relative; width: 100%; aspect-ratio: 16/9;
+  background: #000; border-radius: var(--radius); overflow: hidden;
+  border: 1px solid var(--border);
+}
+.video-wrap video, .video-wrap iframe {
+  position: absolute; inset: 0; width: 100%; height: 100%; border: 0; display: none;
+}
+.video-wrap video.active, .video-wrap iframe.active { display: block; }
+.placeholder {
+  position: absolute; inset: 0; display: flex; flex-direction: column;
+  align-items: center; justify-content: center; color: var(--muted);
+  background: linear-gradient(135deg, #0e1018, #161a28);
+}
+.placeholder.hidden { display: none; }
+.ph-icon { font-size: 56px; margin-bottom: 10px; }
+.ph-text { font-size: 15px; }
+
+.overlay-controls { position: absolute; top: 10px; right: 10px; z-index: 8; }
+.fs-btn {
+  background: rgba(0,0,0,0.5); color: #fff; border: 1px solid rgba(255,255,255,0.2);
+  border-radius: 8px; padding: 6px 10px; cursor: pointer; font-size: 16px;
+}
+.fs-btn:hover { background: rgba(0,0,0,0.75); }
+
+.controls {
+  display: flex; align-items: center; gap: 12px;
+  background: var(--panel); padding: 12px 14px; border-radius: var(--radius);
+  border: 1px solid var(--border);
+}
+.controls input[type=range] { flex: 1; accent-color: var(--accent); }
+.time { color: var(--muted); font-size: 13px; min-width: 110px; text-align: center; }
+.viewers { color: var(--muted); font-size: 13px; }
+
+.sidebar { display: flex; flex-direction: column; gap: 14px; }
+.card {
+  background: var(--panel); border: 1px solid var(--border);
+  border-radius: var(--radius); padding: 14px; display: flex; flex-direction: column; gap: 10px;
+}
+.card h3 { margin: 0 0 4px; font-size: 15px; }
+.row { display: flex; gap: 8px; }
+.row input { flex: 1; }
+input {
+  background: var(--panel-2); border: 1px solid var(--border); color: var(--text);
+  border-radius: 8px; padding: 9px 11px; font-size: 14px; outline: none;
+}
+input:focus { border-color: var(--accent-2); }
+.btn {
+  background: var(--panel-2); color: var(--text); border: 1px solid var(--border);
+  border-radius: 8px; padding: 9px 12px; cursor: pointer; font-size: 14px;
+  transition: all .15s;
+}
+.btn:hover { border-color: var(--accent-2); }
+.btn.primary { background: linear-gradient(135deg, var(--accent), var(--accent-2)); border: none; color: #fff; font-weight: 600; }
+.btn.small { padding: 6px 10px; font-size: 12px; }
+.btn:disabled { opacity: .45; cursor: not-allowed; }
+
+.status { color: var(--muted); font-size: 12px; min-height: 16px; }
+.status.err { color: #ff6b6b; }
+.status.ok { color: #51cf66; }
+
+.media-list { display: flex; flex-direction: column; gap: 6px; max-height: 220px; overflow: auto; }
+.media-item {
+  background: var(--panel-2); border: 1px solid var(--border); border-radius: 8px;
+  padding: 8px 10px; cursor: pointer; font-size: 13px; display: flex; justify-content: space-between; gap: 8px;
+}
+.media-item:hover { border-color: var(--accent-2); }
+.media-item.active { border-color: var(--accent); background: rgba(255,77,109,.12); }
+.media-item .label { color: var(--muted); font-size: 11px; }
+.empty { color: var(--muted); font-size: 13px; padding: 6px; }
+
+.chat-card { flex: 1; }
+.chat-log { height: 180px; overflow: auto; background: var(--panel-2); border: 1px solid var(--border);
+  border-radius: 8px; padding: 8px; font-size: 13px; display: flex; flex-direction: column; gap: 4px; }
+.chat-msg { line-height: 1.4; }
+.chat-msg .name { color: var(--accent-2); font-weight: 600; }
+.chat-msg .text { color: var(--text); }
+
+/* fullscreen */
+.video-wrap:fullscreen { aspect-ratio: auto; border-radius: 0; }
+.video-wrap:-webkit-full-screen { aspect-ratio: auto; }
+
+/* --- mic / camera buttons and movie-vs-mic volume balance --- */
+.btn.av { font-size: 16px; line-height: 1; }
+.btn.av.on { outline: 2px solid #51cf66; outline-offset: 1px; }
+.mix { display: inline-flex; align-items: center; gap: 4px; margin-left: 4px; }
+.mix-ico { font-size: 14px; }
+.mix input { width: 90px; accent-color: var(--accent-2); }
+
+/* --- floating camera tiles (movable + resizable, visible in fullscreen) --- */
+#camStrip { position: absolute; inset: 0; pointer-events: none; z-index: 6; overflow: hidden; }
+.cam-tile {
+  position: absolute; width: 180px; height: 135px;
+  background: #000; border: 2px solid rgba(255,255,255,.25); border-radius: 10px;
+  overflow: hidden; pointer-events: auto; cursor: grab; touch-action: none;
+  box-shadow: 0 4px 18px rgba(0,0,0,.55);
+}
+.cam-tile:active { cursor: grabbing; }
+.cam-tile video { width: 100%; height: 100%; object-fit: cover; display: block; background: #111; }
+/* self-view mirrored (like Zoom/Discord "Mirror my video"): feels natural,
+   while the stream sent to others stays unflipped */
+.cam-tile.me video { transform: scaleX(-1); }
+.cam-tile.off video { opacity: .15; }
+.cam-name {
+  position: absolute; left: 6px; top: 5px; font-size: 11px; color: #fff;
+  background: rgba(0,0,0,.55); padding: 1px 7px; border-radius: 6px; pointer-events: none;
+}
+.cam-grip {
+  position: absolute; right: 2px; bottom: 2px; width: 16px; height: 16px;
+  cursor: nwse-resize; touch-action: none;
+  border-right: 3px solid rgba(255,255,255,.6); border-bottom: 3px solid rgba(255,255,255,.6);
+  border-bottom-right-radius: 8px;
+}
