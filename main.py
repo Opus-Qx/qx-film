@@ -126,6 +126,7 @@ async def resolve_kinobox(url: str, kinopoisk: str):
 
     # 1) try to get a direct media link (gives full sync control)
     found = None
+    best_iframe_box = [None]  # first player iframe that actually loaded real content
     async with httpx.AsyncClient(http2=True, timeout=20.0, follow_redirects=True) as client:
 
         async def _try_player(p):
@@ -140,6 +141,7 @@ async def resolve_kinobox(url: str, kinopoisk: str):
                     "Referer": url,
                 })
                 links = _find_media_links(pr.text)
+                html_len = len(pr.text or "")
             except Exception:
                 return None
             if links:
@@ -147,20 +149,32 @@ async def resolve_kinobox(url: str, kinopoisk: str):
                     "type": "video",
                     "src": links[0],
                     "label": f"Прямая ссылка ({p.get('type')})",
+                    "_direct": True,
+                }
+            # remember the first iframe that returned an actual player page
+            if best_iframe_box[0] is None and html_len > 1000:
+                best_iframe_box[0] = {
+                    "type": "iframe",
+                    "src": src,
+                    "label": p.get("type") or "Плеер",
                 }
             return None
 
         # check several players in parallel; the first direct media link wins
         results = await asyncio.gather(*[_try_player(p) for p in players[:8]])
         for r in results:
-            if r:
+            if r and r.get("_direct"):
                 found = r
                 break
 
     if found:
         return [found], None
 
-    # 2) fallback: embed only the player window (not the whole site page)
+    # 2) fallback: embed the first player iframe that actually loaded content
+    #    (not the whole site page). Prefer a working player over an empty one.
+    if best_iframe_box[0]:
+        return [best_iframe_box[0]], None
+
     first = players[0]
     return [{
         "type": "iframe",
@@ -219,7 +233,7 @@ async def extract_media(url: str):
     m = re.search(r"/(?:film|movie|title)/(\d{3,10})/?", parsed0.path)
     if m:
         kp_candidates.append(m.group(1))
-    m = re.search(r"(?:kinopoisk|kp)=(\d{3,10})", parsed0.query)
+    m = re.search(r"(?:kinopoisk|kp|id)=(\d{3,10})", parsed0.query)
     if m:
         kp_candidates.append(m.group(1))
 
