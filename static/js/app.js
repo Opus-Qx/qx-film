@@ -188,6 +188,9 @@
       if (ytPoll) { clearInterval(ytPoll); ytPoll = null; }
       destroyHls();
       loadKinobox(m);
+      playPauseBtn.disabled = true;
+      seekBar.disabled = true;
+      setStatus("плеер сайта — без синхронизации, реклама зависит от сайта", "warn");
     } else {
       if (ytPlayer) { try { ytPlayer.destroy(); } catch(e){} ytPlayer = null; }
       if (ytPoll) { clearInterval(ytPoll); ytPoll = null; }
@@ -238,6 +241,9 @@
       } else {
         iframe.src = m.src;
         showIframe();
+        playPauseBtn.disabled = true;
+        seekBar.disabled = true;
+        setStatus("плеер сайта — без синхронизации, реклама зависит от сайта", "warn");
       }
     }
   }

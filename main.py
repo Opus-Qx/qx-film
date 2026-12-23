@@ -123,11 +123,13 @@ async def resolve_kinobox(url: str, kinopoisk: str):
     players.sort(key=sort_key)
 
     # 1) try to get a direct media link (gives full sync control)
-    async with httpx.AsyncClient(http2=True, timeout=25.0, follow_redirects=True) as client:
-        for p in players[:4]:
+    found = None
+    async with httpx.AsyncClient(http2=True, timeout=20.0, follow_redirects=True) as client:
+
+        async def _try_player(p):
             src = p.get("iframeUrl")
             if not src:
-                continue
+                return None
             try:
                 pr = await client.get(src, headers={
                     "User-Agent": UABROWSER,
@@ -137,13 +139,24 @@ async def resolve_kinobox(url: str, kinopoisk: str):
                 })
                 links = _find_media_links(pr.text)
             except Exception:
-                links = []
+                return None
             if links:
-                return [{
+                return {
                     "type": "video",
                     "src": links[0],
                     "label": f"Прямая ссылка ({p.get('type')})",
-                }], None
+                }
+            return None
+
+        # check several players in parallel; the first direct media link wins
+        results = await asyncio.gather(*[_try_player(p) for p in players[:8]])
+        for r in results:
+            if r:
+                found = r
+                break
+
+    if found:
+        return [found], None
 
     # 2) fallback: embed only the player window (not the whole site page)
     first = players[0]
@@ -243,11 +256,40 @@ async def extract_media(url: str):
             if s.get("src"):
                 media.append({"type": "video", "src": s["src"], "label": s.get("type") or "source"})
 
-    # iframes
-    for iframe in soup.find_all("iframe"):
+    # iframes: rank plausible video players above ads/tracking/beacon frames
+    AD_DOMAINS = (
+        "doubleclick", "googlesyndication", "googletagservices", "amazon-adsystem",
+        "taboola", "outbrain", "adfox", "adriver", "adnxs", "rubicon",
+    )
+
+    def _iframe_sort_key(iframe):
+        src = (iframe.get("src") or "").lower()
+        score = 0
+        if any(d in src for d in AD_DOMAINS):
+            score -= 1000
+        if any(k in src for k in ("embed", "player", "video", "play")):
+            score += 10
+        for host in ("youtube.com", "youtu.be", "rutube.ru", "vk.com", "ok.ru"):
+            if host in src:
+                score += 20
+        try:
+            w = int(iframe.get("width") or 0)
+            h = int(iframe.get("height") or 0)
+            if w and h and w * h < 40000:
+                score -= 500
+        except ValueError:
+            pass
+        return -score  # higher score -> earlier
+
+    for iframe in sorted(soup.find_all("iframe"), key=_iframe_sort_key):
         src = iframe.get("src")
-        if src and not any(bad in src for bad in ("ServiceLogin", "signin", "/@", "consent")):
-            media.append({"type": "iframe", "src": src, "label": iframe.get("title") or "iframe"})
+        if not src:
+            continue
+        if any(bad in src for bad in ("ServiceLogin", "signin", "/@", "consent")):
+            continue
+        if any(d in src.lower() for d in AD_DOMAINS):
+            continue
+        media.append({"type": "iframe", "src": urljoin(url, src), "label": iframe.get("title") or "iframe"})
 
     # meta og:video / twitter:player (only url-like props)
     for meta in soup.find_all("meta"):
