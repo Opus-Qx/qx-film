@@ -79,6 +79,8 @@ def _find_media_links(html: str):
         r'https?://[^\s"\'<>\\]+\.m3u8[^\s"\'<>\\]*',
         r'https?://[^\s"\'<>\\]+\.mp4[^\s"\'<>\\]*',
         r'https?://[^\s"\'<>\\]+\.m3u8\?[^\s"\'<>\\]*',
+        r'https?://[^\s"\'<>\\]+\.webm[^\s"\'<>\\]*',
+        r'https?://[^\s"\'<>\\]+\.mov[^\s"\'<>\\]*',
     ]
     for pat in pats:
         for m in re.finditer(pat, txt):
@@ -335,6 +337,21 @@ async def extract_media(url: str):
         # HLS in quoted strings
         for m in re.finditer(r'"(https?://[^"]+\.m3u8[^"]*)"', txt):
             media.append({"type": "video", "src": m.group(1), "label": "hls"})
+
+    # broader scan: any m3u8/mp4/webm/mov anywhere in the raw HTML
+    _scan_seen = set()
+    for m in re.finditer(r'https?://[^\s"\'<>]+?\.(?:m3u8|mp4|webm|ogg|mov)(?:[^\s"\'<>]*)?', html):
+        u = m.group(0)
+        if u not in _scan_seen:
+            _scan_seen.add(u)
+            media.append({"type": "video", "src": u, "label": "scan"})
+
+    # data-* attributes often hold direct video urls
+    for tag in soup.find_all(True):
+        for attr in ("data-src", "data-video", "data-file", "data-source"):
+            val = tag.get(attr)
+            if val and any(val.lower().endswith(x) for x in (".mp4", ".webm", ".m3u8", ".ogg", ".mov")):
+                media.append({"type": "video", "src": val, "label": attr})
 
     # resolve relative urls + dedup
     seen = set()
