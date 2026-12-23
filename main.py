@@ -76,6 +76,12 @@ def _find_media_links(html: str):
     txt = html.replace("\\/", "/")
     # also unescape common unicode escapes found in obfuscated players
     txt = txt.replace("\\u0026", "&").replace("\\u003d", "=").replace("\\u002f", "/")
+    # decode HTML entities that often appear inside page HTML / JS strings
+    try:
+        import html as _html_mod
+        txt = _html_mod.unescape(txt)
+    except Exception:
+        pass
     found = []
     pats = [
         r'https?://[^\s"\'<>\\]+\.m3u8[^\s"\'<>\\]*',
@@ -91,6 +97,8 @@ def _find_media_links(html: str):
             u = m.group(0)
             # strip surrounding quotes if the pattern captured them
             u = u.strip('"\'')
+            # collapse stray HTML entities that may remain
+            u = u.replace("&amp;", "&").replace("&#38;", "&").replace("&#x26;", "&")
             if u not in found:
                 found.append(u)
     return found
@@ -99,7 +107,7 @@ def _find_media_links(html: str):
 async def resolve_kinobox(url: str, kinopoisk: str):
     """Query kinobox API, then try to extract a direct media link from the player.
 
-    Returns (media_list, error).
+    Returns (media_list, error, debug).
     """
     parsed = urlparse(url)
     origin = f"{parsed.scheme}://{parsed.netloc}"
@@ -111,6 +119,7 @@ async def resolve_kinobox(url: str, kinopoisk: str):
         "Origin": origin,
     }
     players = []
+    debug = {"players": []}
     try:
         async with httpx.AsyncClient(http2=True, timeout=25.0, follow_redirects=True) as client:
             r = await client.get(
@@ -119,10 +128,10 @@ async def resolve_kinobox(url: str, kinopoisk: str):
             data = r.json()
             players = [p for p in (data.get("data") or []) if p and p.get("iframeUrl")]
     except Exception as e:
-        return [], f"Kinobox API недоступен: {e}"
+        return [], f"Kinobox API недоступен: {e}", debug
 
     if not players:
-        return [], "Kinobox: плееры не найдены"
+        return [], "Kinobox: плееры не найдены", debug
 
     def sort_key(p):
         t = p.get("type") or ""
@@ -139,37 +148,60 @@ async def resolve_kinobox(url: str, kinopoisk: str):
             src = p.get("iframeUrl")
             if not src:
                 return None
-            try:
-                pr = await client.get(src, headers={
-                    "User-Agent": UABROWSER,
-                    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-                    "Accept-Language": "ru-RU,ru;q=0.9",
-                    "Referer": url,
+            headers = {
+                "User-Agent": UABROWSER,
+                "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+                "Accept-Language": "ru-RU,ru;q=0.9",
+                "Referer": url,
+            }
+            last_err = None
+            for attempt in range(2):
+                try:
+                    pr = await client.get(src, headers=headers)
+                    links = _find_media_links(pr.text)
+                    html_len = len(pr.text or "")
+                except Exception as e:
+                    last_err = str(e)
+                    # retry once with Origin header (some players check it)
+                    headers["Origin"] = f"{urlparse(src).scheme}://{urlparse(src).netloc}"
+                    continue
+                if not links:
+                    # last-resort: grab any URL containing a media extension anywhere in the HTML
+                    for m in re.finditer(r'https?://[^"\'<>\\ ]+\.(?:m3u8|mp4|webm|ogg|mov)[^"\'<>\\ ]*', pr.text or "", re.I):
+                        u = m.group(0)
+                        if u not in links:
+                            links.append(u)
+                debug["players"].append({
+                    "type": p.get("type"),
+                    "iframeUrl": src,
+                    "status": pr.status_code,
+                    "html_len": html_len,
+                    "links_found": links[:3],
+                    "error": last_err,
                 })
-                links = _find_media_links(pr.text)
-                html_len = len(pr.text or "")
-            except Exception:
+                if links:
+                    return {
+                        "type": "video",
+                        "src": links[0],
+                        "label": f"Прямая ссылка ({p.get('type')})",
+                        "_direct": True,
+                    }
+                # remember the first iframe that returned an actual player page
+                if best_iframe_box[0] is None and html_len > 1000:
+                    best_iframe_box[0] = {
+                        "type": "iframe",
+                        "src": src,
+                        "label": p.get("type") or "Плеер",
+                    }
                 return None
-            if not links:
-                # last-resort: grab any URL containing a media extension anywhere in the HTML
-                for m in re.finditer(r'https?://[^"\'<>\\ ]+\.(?:m3u8|mp4|webm|ogg|mov)[^"\'<>\\ ]*', pr.text or "", re.I):
-                    u = m.group(0)
-                    if u not in links:
-                        links.append(u)
-            if links:
-                return {
-                    "type": "video",
-                    "src": links[0],
-                    "label": f"Прямая ссылка ({p.get('type')})",
-                    "_direct": True,
-                }
-            # remember the first iframe that returned an actual player page
-            if best_iframe_box[0] is None and html_len > 1000:
-                best_iframe_box[0] = {
-                    "type": "iframe",
-                    "src": src,
-                    "label": p.get("type") or "Плеер",
-                }
+            debug["players"].append({
+                "type": p.get("type"),
+                "iframeUrl": src,
+                "status": None,
+                "html_len": 0,
+                "links_found": [],
+                "error": last_err,
+            })
             return None
 
         # check several players in parallel; the first direct media link wins
@@ -180,27 +212,28 @@ async def resolve_kinobox(url: str, kinopoisk: str):
                 break
 
     if found:
-        return [found], None
+        return [found], None, debug
 
     # 2) fallback: embed the first player iframe that actually loaded content
     #    (not the whole site page). Prefer a working player over an empty one.
     if best_iframe_box[0]:
-        return [best_iframe_box[0]], None
+        return [best_iframe_box[0]], None, debug
 
     first = players[0]
     return [{
         "type": "iframe",
         "src": first.get("iframeUrl"),
         "label": first.get("type") or "Плеер",
-    }], None
+    }], None, debug
 
 
 async def extract_media(url: str):
     media = []
     err = None
+    debug = {}
     parsed0 = urlparse(url)
     if any(parsed0.path.lower().endswith(x) for x in (".mp4", ".webm", ".m3u8", ".ogg", ".mov")):
-        return [{"type": "video", "src": url, "label": "direct"}], None
+        return [{"type": "video", "src": url, "label": "direct"}], None, debug
 
     host0 = parsed0.netloc.lower()
     # YouTube: build embed without fetching the page (avoids 429/bot blocks)
@@ -212,12 +245,12 @@ async def extract_media(url: str):
             from urllib.parse import parse_qs
             vid = parse_qs(parsed0.query).get("v", [None])[0]
         if vid:
-            return [{"type": "iframe", "src": f"https://www.youtube.com/embed/{vid}", "label": "YouTube"}], None
+            return [{"type": "iframe", "src": f"https://www.youtube.com/embed/{vid}", "label": "YouTube"}], None, debug
     # Rutube
     if "rutube.ru" in host0:
         m = re.search(r"/video/([a-zA-Z0-9]+)", parsed0.path)
         if m:
-            return [{"type": "iframe", "src": f"https://rutube.ru/play/embed/{m.group(1)}", "label": "Rutube"}], None
+            return [{"type": "iframe", "src": f"https://rutube.ru/play/embed/{m.group(1)}", "label": "Rutube"}], None, debug
 
     try:
         async with httpx.AsyncClient(follow_redirects=True, timeout=25.0) as client:
@@ -231,7 +264,7 @@ async def extract_media(url: str):
             if r.status_code >= 400 and "<html" not in html.lower() and "<!doctype" not in html.lower():
                 return media, f"Не удалось загрузить страницу: HTTP {r.status_code}"
     except Exception as e:
-        return media, f"Не удалось загрузить страницу: {e}"
+        return media, f"Не удалось загрузить страницу: {e}", debug
 
     soup = BeautifulSoup(html, "html.parser")
 
@@ -254,9 +287,10 @@ async def extract_media(url: str):
         if kid in seen_kp:
             continue
         seen_kp.add(kid)
-        kmedia, kerr = await resolve_kinobox(url, kid)
+        kmedia, kerr, kdebug = await resolve_kinobox(url, kid)
+        debug.update(kdebug)
         if kmedia:
-            return kmedia, None
+            return kmedia, None, debug
         err = kerr
 
     # Special handling for known hosts
@@ -401,7 +435,7 @@ async def extract_media(url: str):
             label += " — " + str(err)
         uniq.append({"type": "iframe", "src": url, "label": label})
 
-    return uniq, None
+    return uniq, None, debug
 
 
 async def broadcast(room, msg, exclude=None):
@@ -429,7 +463,7 @@ async def create_room(payload: dict):
     room = get_or_create_room(room_id)
     if url:
         room["url"] = url
-        media, err = await extract_media(url)
+        media, err, _debug = await extract_media(url)
         room["media"] = media
         room["selected"] = 0 if media else None
         room["state"] = {"playing": False, "time": 0.0, "updated": time.time()}
@@ -438,8 +472,8 @@ async def create_room(payload: dict):
 
 @app.get("/api/extract")
 async def extract(url: str = Query(...)):
-    media, err = await extract_media(url)
-    return {"media": media, "error": err}
+    media, err, debug = await extract_media(url)
+    return {"media": media, "error": err, "debug": debug}
 
 
 HLS_PROXY = "/api/hls?url="
@@ -548,7 +582,7 @@ async def ws_endpoint(websocket: WebSocket, room_id: str):
             if t == "load":
                 url = data.get("url")
                 room["url"] = url
-                media, err = await extract_media(url)
+                media, err, _debug = await extract_media(url)
                 room["media"] = media
                 room["selected"] = 0 if media else None
                 room["state"] = {"playing": False, "time": 0.0, "updated": time.time()}
